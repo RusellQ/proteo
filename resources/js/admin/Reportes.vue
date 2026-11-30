@@ -277,147 +277,258 @@ export default {
       this.error = null
       try {
         const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' })
-        const margin = 8
+        const margin = 10
         const pageW = doc.internal.pageSize.getWidth()
         const pageH = doc.internal.pageSize.getHeight()
         const usable = pageW - margin * 2
-        const fontSize = 7
-        const lineH = 3.15
-        const maxLineas = 3
+        const bottom = pageH - 8
+        const colGap = 7
+        const padX = 4
+        const padY = 3
+        const innerW = usable - padX * 2
+        const colW = (innerW - colGap) / 2
+        const labelW = 38
+        const lineH = 3.7
 
-        const etiquetas = ['Estado', ...this.columnas.map((col) => col.label)]
-        const filas = this.filtrados.map((item) => [
-          item.estado === 'aprobado' ? 'Aprobado' : 'Pendiente',
-          ...this.columnas.map((col) => item.valores[col.key] || ''),
-        ])
-
-        doc.setFont('helvetica', 'normal')
-        doc.setFontSize(fontSize)
-        const anchos = etiquetas.map((etiqueta, indice) => {
-          let ancho = doc.getTextWidth(etiqueta) + 3
-          filas.slice(0, 30).forEach((fila) => {
-            const texto = String(fila[indice] || '').slice(0, 36)
-            ancho = Math.max(ancho, doc.getTextWidth(texto) + 3)
-          })
-          const minimo = indice === 0 ? 20 : 18
-          return Math.min(46, Math.max(minimo, ancho))
-        })
-
-        const grupos = []
-        let cursor = 1
-        if (anchos.length <= 1) {
-          grupos.push([0])
+        const partir = (texto, ancho, estilo, tamano) => {
+          doc.setFont('helvetica', estilo)
+          doc.setFontSize(tamano)
+          const lineas = doc.splitTextToSize(String(texto || '—'), Math.max(8, ancho))
+          return lineas.length ? lineas : ['—']
         }
-        while (cursor < anchos.length) {
-          const grupo = [0]
-          let usado = anchos[0]
-          while (cursor < anchos.length && usado + anchos[cursor] <= usable) {
-            grupo.push(cursor)
-            usado += anchos[cursor]
-            cursor += 1
+
+        const normalizar = (valor) => String(valor || '')
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '')
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '')
+
+        const buscarValor = (item, nombres) => {
+          const valores = item.valores || {}
+          const mapa = new Map(Object.keys(valores).map((clave) => [normalizar(clave), valores[clave]]))
+          for (const nombre of nombres) {
+            const valor = mapa.get(normalizar(nombre))
+            if (valor !== undefined && valor !== null && String(valor).trim() !== '') return String(valor).trim()
           }
-          if (grupo.length === 1) {
-            grupo.push(cursor)
-            cursor += 1
+          return ''
+        }
+
+        const tituloDe = (item, indice) => {
+          const numero = buscarValor(item, ['Número de expediente', 'Numero de expediente'])
+          const titulo = buscarValor(item, [
+            'Título de expediente',
+            'Título del expediente',
+            'Título',
+            'Titulo',
+            'Nombre',
+          ])
+          if (numero && titulo) return `Expediente ${numero} — ${titulo}`
+          if (numero) return `Expediente ${numero}`
+          if (titulo) return titulo
+          return `Documento ${indice + 1}`
+        }
+
+        const camposDe = (item) => [
+          {
+            label: 'Estado',
+            value: item.estado === 'aprobado' ? 'Aprobado' : 'Pendiente',
+          },
+          ...this.columnas.map((col) => ({
+            label: col.label,
+            value: String(item.valores?.[col.key] ?? '').trim() || '—',
+          })),
+        ]
+
+        const medidaCampo = (campo, ancho) => {
+          const valorW = Math.max(12, ancho - labelW - 1.5)
+          const etiquetas = partir(`${campo.label}:`, labelW, 'bold', 7.5)
+          const valores = partir(campo.value, valorW, 'normal', 8)
+          return {
+            campo,
+            ancho,
+            etiquetas,
+            valores,
+            alto: Math.max(etiquetas.length, valores.length) * lineH,
           }
-          grupos.push(grupo)
         }
 
-        const lineasDe = (texto, ancho, negrita = false) => {
-          doc.setFont('helvetica', negrita ? 'bold' : 'normal')
-          doc.setFontSize(fontSize)
-          const contenido = String(texto || '')
-          let lineas = doc.splitTextToSize(contenido, Math.max(8, ancho - 2))
-          if (!lineas.length) lineas = ['']
-          if (lineas.length > maxLineas) {
-            lineas = lineas.slice(0, maxLineas)
-            lineas[maxLineas - 1] = `${String(lineas[maxLineas - 1]).replace(/\.*$/, '')}...`
-          }
-          return lineas
-        }
-
-        const altoDe = (celdas, anchosGrupo, negrita = false) => {
-          const max = Math.max(...celdas.map((texto, i) => lineasDe(texto, anchosGrupo[i], negrita).length))
-          return max * lineH + 2
-        }
-
-        const dibujarFila = (celdas, anchosGrupo, y, esEncabezado, zebra) => {
-          const alto = altoDe(celdas, anchosGrupo, esEncabezado)
-          let x = margin
-          celdas.forEach((texto, i) => {
-            if (esEncabezado) {
-              doc.setFillColor(68, 4, 18)
-            } else if (zebra) {
-              doc.setFillColor(247, 245, 242)
-            } else {
-              doc.setFillColor(255, 255, 255)
-            }
-            doc.setDrawColor(228, 224, 216)
-            doc.rect(x, y, anchosGrupo[i], alto, 'FD')
-            doc.setFont('helvetica', esEncabezado ? 'bold' : 'normal')
-            doc.setFontSize(fontSize)
-            doc.setTextColor(...(esEncabezado ? [255, 255, 255] : [61, 57, 53]))
-            lineasDe(texto, anchosGrupo[i], esEncabezado).forEach((linea, n) => {
-              doc.text(linea, x + 1, y + 3.4 + n * lineH)
+        const trozosDe = (campo, ancho, altoMax) => {
+          const medido = medidaCampo(campo, ancho)
+          if (medido.alto <= altoMax) return [medido]
+          const porTrozo = Math.max(1, Math.floor(altoMax / lineH))
+          const trozos = []
+          for (let i = 0; i < medido.valores.length; i += porTrozo) {
+            const valores = medido.valores.slice(i, i + porTrozo)
+            const etiquetas = i === 0 ? medido.etiquetas : partir(`${campo.label} (cont.):`, labelW, 'bold', 7.5)
+            trozos.push({
+              campo,
+              ancho,
+              etiquetas,
+              valores,
+              alto: Math.max(etiquetas.length, valores.length) * lineH,
             })
-            x += anchosGrupo[i]
+          }
+          return trozos
+        }
+
+        const filasDe = (item, altoMax) => {
+          const campos = camposDe(item).map((campo) => ({
+            campo,
+            largo: medidaCampo(campo, colW).valores.length > 2,
+          }))
+          const filas = []
+          let pendiente = null
+          const agregarLargo = (campo) => {
+            trozosDe(campo, innerW, altoMax).forEach((trozo) => filas.push([trozo]))
+          }
+          campos.forEach(({ campo, largo }) => {
+            if (largo) {
+              if (pendiente) {
+                filas.push([medidaCampo(pendiente, colW)])
+                pendiente = null
+              }
+              agregarLargo(campo)
+              return
+            }
+            if (pendiente) {
+              filas.push([medidaCampo(pendiente, colW), medidaCampo(campo, colW)])
+              pendiente = null
+              return
+            }
+            pendiente = campo
           })
-          return alto
+          if (pendiente) filas.push([medidaCampo(pendiente, colW)])
+          return filas
         }
 
-        const escalar = (indices) => {
-          const crudos = indices.map((i) => anchos[i])
-          const suma = crudos.reduce((a, b) => a + b, 0) || 1
-          return crudos.map((w) => (w / suma) * usable)
-        }
-
-        const encabezado = (indiceGrupo, continuar) => {
+        const dibujarEncabezado = () => {
           let y = margin
           doc.setFont('helvetica', 'bold')
           doc.setFontSize(13)
           doc.setTextColor(68, 4, 18)
-          doc.text(`Reporte de colección — ${this.nombreColeccion}`, margin, y + 4)
-          y += 8
+          partir(`Reporte de colección — ${this.nombreColeccion}`, usable, 'bold', 13)
+            .slice(0, 2)
+            .forEach((linea) => {
+              doc.text(linea, margin, y + 4)
+              y += 5.5
+            })
+          y += 1
           doc.setFont('helvetica', 'normal')
           doc.setFontSize(8)
           doc.setTextColor(61, 57, 53)
-          const meta = `Total: ${this.resumen.total}   Aprobados: ${this.resumen.aprobados}   Pendientes: ${this.resumen.pendientes}   Con recurso digital: ${this.resumen.con_recurso}`
-          doc.text(meta, margin, y)
-          y += 4
-          const detalle = `Generado: ${this.reporte.generado_en || '-'}   Usuario: ${this.userName || '-'}   Documentos: ${filas.length}`
-          doc.text(detalle, margin, y)
-          y += 4
-          if (grupos.length > 1) {
-            doc.setTextColor(171, 10, 61)
-            doc.text(
-              continuar
-                ? `Tabla ${indiceGrupo + 1} de ${grupos.length}, continuación`
-                : `Tabla ${indiceGrupo + 1} de ${grupos.length}`,
-              margin,
-              y,
-            )
-            y += 3
-          }
-          return y + 2
+          const meta = `Total: ${this.resumen.total}    Aprobados: ${this.resumen.aprobados}    Pendientes: ${this.resumen.pendientes}    Con recurso digital: ${this.resumen.con_recurso}`
+          partir(meta, usable, 'normal', 8).forEach((linea) => {
+            doc.text(linea, margin, y)
+            y += 3.6
+          })
+          const detalle = `Generado: ${this.reporte.generado_en || '-'}    Usuario: ${this.userName || '-'}    Documentos: ${this.filtrados.length}`
+          partir(detalle, usable, 'normal', 8).forEach((linea) => {
+            doc.text(linea, margin, y)
+            y += 3.6
+          })
+          y += 1
+          doc.setDrawColor(228, 224, 216)
+          doc.setLineWidth(0.2)
+          doc.line(margin, y, pageW - margin, y)
+          return y + 4
         }
 
-        grupos.forEach((grupo, indiceGrupo) => {
-          if (indiceGrupo > 0) doc.addPage()
-          const anchosGrupo = escalar(grupo)
-          const titulos = grupo.map((i) => etiquetas[i])
-          let y = encabezado(indiceGrupo, false)
-          y += dibujarFila(titulos, anchosGrupo, y, true, false)
-
-          filas.forEach((fila, indiceFila) => {
-            const celdas = grupo.map((i) => fila[i])
-            const alto = altoDe(celdas, anchosGrupo)
-            if (y + alto > pageH - 10) {
-              doc.addPage()
-              y = encabezado(indiceGrupo, true)
-              y += dibujarFila(titulos, anchosGrupo, y, true, false)
-            }
-            y += dibujarFila(celdas, anchosGrupo, y, false, indiceFila % 2 === 1)
+        const dibujarCampo = (celda, x, y) => {
+          const valorX = x + labelW + 1.5
+          celda.etiquetas.forEach((linea, n) => {
+            doc.setFont('helvetica', 'bold')
+            doc.setFontSize(7.5)
+            doc.setTextColor(68, 4, 18)
+            doc.text(linea, x, y + n * lineH)
           })
+          celda.valores.forEach((linea, n) => {
+            doc.setFont('helvetica', 'normal')
+            doc.setFontSize(8)
+            doc.setTextColor(61, 57, 53)
+            doc.text(linea, valorX, y + n * lineH)
+          })
+        }
+
+        let y = dibujarEncabezado()
+        const yBase = y
+        const gapFila = 1.3
+        const altoMaxFila = Math.max(lineH, bottom - yBase - padY * 2 - 8 - gapFila)
+
+        this.filtrados.forEach((item, indice) => {
+          const titulo = tituloDe(item, indice)
+          const tituloLineas = partir(titulo, innerW - 2, 'bold', 11).slice(0, 2)
+          if (partir(titulo, innerW - 2, 'bold', 11).length > 2) {
+            tituloLineas[1] = `${String(tituloLineas[1]).replace(/\.+$/, '')}...`
+          }
+          const filas = filasDe(item, altoMaxFila)
+          const altoTitulo = tituloLineas.length * 4.4
+          const altoFilas = filas.reduce((suma, fila) => suma + Math.max(...fila.map((celda) => celda.alto)) + gapFila, 0)
+          const altoFicha = padY + altoTitulo + 1.6 + altoFilas + padY
+          const cabeEnHoja = altoFicha <= bottom - yBase
+
+          if (y > yBase + 1 && y + altoFicha > bottom && cabeEnHoja) {
+            doc.addPage()
+            y = dibujarEncabezado()
+          } else if (y + padY + altoTitulo + (filas[0] ? filas[0][0].alto : 0) + padY > bottom) {
+            doc.addPage()
+            y = dibujarEncabezado()
+          }
+
+          let filaIndex = 0
+          let primera = true
+          while (primera || filaIndex < filas.length) {
+            const reservado = padY + (primera ? altoTitulo + 1.6 : 5.2)
+            const toma = []
+            let usado = reservado
+            while (filaIndex < filas.length) {
+              const alto = Math.max(...filas[filaIndex].map((celda) => celda.alto)) + gapFila
+              if (toma.length && y + usado + alto + padY > bottom) break
+              toma.push(filas[filaIndex])
+              usado += alto
+              filaIndex += 1
+              if (y + usado + padY > bottom) break
+            }
+
+            const altoSlice = usado + padY
+            doc.setFillColor(247, 245, 242)
+            doc.setDrawColor(228, 224, 216)
+            doc.setLineWidth(0.2)
+            doc.rect(margin, y, usable, altoSlice, 'FD')
+            doc.setFillColor(171, 10, 61)
+            doc.rect(margin, y, 1.5, altoSlice, 'F')
+
+            let cursor = y + padY + 3.4
+            doc.setFont('helvetica', 'bold')
+            doc.setTextColor(68, 4, 18)
+            if (primera) {
+              doc.setFontSize(11)
+              tituloLineas.forEach((linea) => {
+                doc.text(linea, margin + padX, cursor)
+                cursor += 4.4
+              })
+            } else {
+              doc.setFontSize(9)
+              const continua = partir(`${titulo} (continuación)`, innerW - 2, 'bold', 9)[0]
+              doc.text(continua, margin + padX, cursor)
+              cursor += 4.2
+            }
+            cursor += 1.6
+
+            toma.forEach((fila) => {
+              const alto = Math.max(...fila.map((celda) => celda.alto))
+              fila.forEach((celda, i) => {
+                dibujarCampo(celda, margin + padX + i * (colW + colGap), cursor)
+              })
+              cursor += alto + gapFila
+            })
+
+            y += altoSlice + 3.2
+            primera = false
+            if (filaIndex < filas.length) {
+              doc.addPage()
+              y = dibujarEncabezado()
+            }
+          }
         })
 
         const totalPaginasPdf = doc.internal.getNumberOfPages()
