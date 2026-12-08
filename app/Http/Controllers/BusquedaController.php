@@ -8,6 +8,11 @@ use MongoDB\Client;
 use Illuminate\Support\Str;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\File;
+use MongoDB\BSON\ObjectId;
+use MongoDB\BSON\UTCDateTime;
+use MongoDB\Laravel\Eloquent\Model as MongoModel;
+use ReflectionClass;
 
 
 class BusquedaController extends Controller
@@ -282,8 +287,177 @@ class BusquedaController extends Controller
     return response()->json(array_values($fields));
 }
 
+    public function buscarClaveAdmin(Request $request)
+    {
+        $termino = trim((string) $request->input('palabra_clave', ''));
 
-    
+        if ($termino === '') {
+            return response()->json([]);
+        }
 
-    
+        $existentes = [];
+        foreach (DB::connection('mongodb')->getMongoDB()->listCollections() as $coleccion) {
+            $existentes[$coleccion->getName()] = true;
+        }
+
+        $resultados = [];
+
+        foreach ($this->plantillasDeAcervo() as $plantilla) {
+            $nombreColeccion = $plantilla['coleccion'];
+
+            if (!isset($existentes[$nombreColeccion])) {
+                continue;
+            }
+
+            $condiciones = $this->condicionesDeBusqueda($plantilla['tipos'], $termino);
+
+            if ($condiciones === []) {
+                continue;
+            }
+
+            $cursor = DB::connection('mongodb')->getCollection($nombreColeccion)->find(
+                ['$or' => $condiciones],
+                ['typeMap' => ['root' => 'array', 'document' => 'array', 'array' => 'array']]
+            );
+
+            foreach ($cursor as $documento) {
+                $resultados[] = $this->prepararDocumentoBusqueda($documento, $nombreColeccion);
+            }
+        }
+
+        return response()->json($resultados);
+    }
+
+    private function plantillasDeAcervo(): array
+    {
+        $excluidos = [
+            'CarrouselImage',
+            'Comentario',
+            'NavbarColor',
+            'PlantillaPredeterminada',
+            'Noticia',
+            'User',
+        ];
+
+        $plantillas = [];
+
+        foreach (File::files(app_path('Models')) as $archivo) {
+            $nombreClase = 'App\\Models\\' . $archivo->getFilenameWithoutExtension();
+
+            if (!class_exists($nombreClase)) {
+                continue;
+            }
+
+            $reflexion = new ReflectionClass($nombreClase);
+
+            if (!$reflexion->isSubclassOf(MongoModel::class) || !$reflexion->hasProperty('fieldTypes')) {
+                continue;
+            }
+
+            $nombre = class_basename($nombreClase);
+
+            if (in_array($nombre, $excluidos, true) || str_ends_with($nombre, '_pendientes') || str_ends_with($nombre, '_originales')) {
+                continue;
+            }
+
+            $tipos = $nombreClase::$fieldTypes ?? [];
+
+            if (!is_array($tipos) || $tipos === []) {
+                continue;
+            }
+
+            $plantillas[] = [
+                'coleccion' => $nombre,
+                'tipos' => $tipos,
+            ];
+        }
+
+        return $plantillas;
+    }
+
+    private function condicionesDeBusqueda(array $tipos, string $termino): array
+    {
+        $condiciones = [];
+        $regex = preg_quote($termino, '/');
+        $esNumero = preg_match('/^[+-]?(?:\d+|\d+\.\d+)$/', $termino) === 1;
+        $esFecha = $this->esFechaIso($termino);
+
+        foreach ($tipos as $campo => $tipo) {
+            if (!is_string($campo) || $campo === '') {
+                continue;
+            }
+
+            if ($tipo === 'string') {
+                $condiciones[] = [$campo => ['$regex' => $regex, '$options' => 'i']];
+                continue;
+            }
+
+            if ($tipo === 'number' && $esNumero) {
+                if (str_contains($termino, '.')) {
+                    $condiciones[] = [$campo => (float) $termino];
+                } else {
+                    $condiciones[] = [$campo => (int) $termino];
+                    $condiciones[] = [$campo => (float) $termino];
+                }
+
+                $condiciones[] = [$campo => $termino];
+                continue;
+            }
+
+            if ($tipo === 'date' && $esFecha) {
+                $condiciones[] = [$campo => $termino];
+            }
+        }
+
+        return $condiciones;
+    }
+
+    private function esFechaIso(string $termino): bool
+    {
+        if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $termino) !== 1) {
+            return false;
+        }
+
+        $fecha = \DateTime::createFromFormat('!Y-m-d', $termino);
+
+        return $fecha !== false && $fecha->format('Y-m-d') === $termino;
+    }
+
+    private function prepararDocumentoBusqueda(array $documento, string $coleccion): array
+    {
+        $documento = $this->valorParaJson($documento);
+        $id = $documento['_id'] ?? '';
+
+        if (is_array($id) && isset($id['$oid'])) {
+            $id = $id['$oid'];
+        }
+
+        $documento['_id'] = ['$oid' => (string) $id];
+        $documento['tipo_coleccion'] = $coleccion;
+
+        return $documento;
+    }
+
+    private function valorParaJson($valor)
+    {
+        if ($valor instanceof ObjectId) {
+            return ['$oid' => (string) $valor];
+        }
+
+        if ($valor instanceof UTCDateTime) {
+            return $valor->toDateTime()->format('Y-m-d H:i:s');
+        }
+
+        if (is_array($valor)) {
+            $salida = [];
+
+            foreach ($valor as $clave => $item) {
+                $salida[$clave] = $this->valorParaJson($item);
+            }
+
+            return $salida;
+        }
+
+        return $valor;
+    }
 }

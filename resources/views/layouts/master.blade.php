@@ -524,6 +524,7 @@
                     <div class="bg-white py-2 collapse-inner rounded">
                         <h6 class="collapse-header">Acciones:</h6>
                         <a class="collapse-item {{ $navIs('creardocumentos') ? 'active' : '' }}" href="/creardocumentos">Crear documentos</a>
+                        <a class="collapse-item {{ $navIs('consultardocumentosglobal') ? 'active' : '' }}" href="/consultardocumentosglobal">Busqueda global</a>
                     </div>
                 </div>
             </li>
@@ -539,6 +540,7 @@
                     <div class="bg-white py-2 collapse-inner rounded">
                         <h6 class="collapse-header">Acciones:</h6>
                         <a class="collapse-item {{ $navIs('validardocumentos') ? 'active' : '' }}" href="/validardocumentos">Validar documentos</a>
+                        <a class="collapse-item {{ $navIs('consultardocumentosglobal') ? 'active' : '' }}" href="/consultardocumentosglobal">Busqueda global</a>
                     </div>
                 </div>
             </li>
